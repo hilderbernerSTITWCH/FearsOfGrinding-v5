@@ -1,0 +1,51 @@
+# Baut auf einem macOS-Rechner von GitHub eine UNSIGNIERTE .ipa. Signiert wird sie danach von dir.
+# Start: auf GitHub unter "Actions" → "iPad-Build (unsignierte IPA)" → "Run workflow".
+name: iPad-Build (unsignierte IPA)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.7-stable"
+  GODOT_TEMPLATES: "4.7.stable"
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Godot und Export-Vorlagen laden
+        run: |
+          BASE="https://github.com/godotengine/godot/releases/download/$GODOT_VERSION"
+          curl -fsSL -o godot.zip "$BASE/Godot_v${GODOT_VERSION}_macos.universal.zip"
+          curl -fsSL -o templates.tpz "$BASE/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q godot.zip -d "$RUNNER_TEMP"
+          DEST="$HOME/Library/Application Support/Godot/export_templates/$GODOT_TEMPLATES"
+          mkdir -p "$DEST"
+          unzip -q -j templates.tpz templates/ios.zip templates/version.txt -d "$DEST"
+
+      - name: Xcode-Projekt exportieren
+        run: |
+          GODOT="$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot"
+          "$GODOT" --headless --path . --import
+          mkdir -p build/ios
+          "$GODOT" --headless --path . --export-release "iOS" build/ios/FearsOfGrinding.ipa
+
+      - name: Ohne Signatur bauen und als IPA verpacken
+        run: |
+          xcodebuild -project build/ios/FearsOfGrinding.xcodeproj -scheme FearsOfGrinding \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/derived \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir -p build/Payload
+          cp -R build/derived/Build/Products/Release-iphoneos/*.app build/Payload/
+          (cd build && zip -qry FearsOfGrinding-unsigniert.ipa Payload)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FearsOfGrinding-unsigniert
+          path: build/FearsOfGrinding-unsigniert.ipa
